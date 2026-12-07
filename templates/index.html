@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>사진 리사이징 &amp; PDF 도구 (Zero-Log)</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div>
+        <h1>사진 리사이징 &amp; PDF 도구</h1>
+        <p class="subtitle">비로그인 · EXIF/메타데이터 자동 제거 · 페이지 이탈 시 즉시 완전 삭제</p>
+      </div>
+      <div class="session-controls">
+        <span id="session-badge" class="badge">활성 파일 없음</span>
+        <button id="btn-clear-session" type="button" class="btn btn-danger btn-sm" disabled>즉시 전체 삭제</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="policy-bar">
+      <span>허용 포맷: <strong>PNG, JPG, JPEG, HEIC, PDF</strong> (암호화 PDF 불가)</span>
+      <span>제한: 파일당 최대 <strong>{{ max_file_mb }}MB</strong> · 세션당 <strong>{{ max_session_mb }}MB / {{ max_session_files }}개</strong> · PDF 최대 <strong>{{ max_pdf_pages }}p</strong></span>
+      <span>비활성 시 <strong>{{ ttl_minutes }}분</strong> 후 자동 파기</span>
+    </section>
+
+    <section class="card upload-card">
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="파일 업로드 영역">
+        <input id="file-input" type="file" multiple accept=".png,.jpg,.jpeg,.heic,.pdf" hidden>
+        <p class="dropzone-title">파일을 이곳에 드래그하거나 클릭하여 업로드</p>
+        <p class="dropzone-sub">업로드된 파일은 서버 RAM(임시 영역)에만 잠시 머물며 페이지를 닫으면 즉시 삭제됩니다.</p>
+      </div>
+      <div id="upload-status" class="status-msg" role="status" aria-live="polite"></div>
+
+      <div id="file-list-wrap" class="file-list-wrap hidden">
+        <div class="section-head">
+          <h2>현재 세션 파일</h2>
+          <span id="quota-info" class="muted"></span>
+        </div>
+        <ul id="file-list" class="file-list"></ul>
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab active" data-tab="image-resize" role="tab" aria-selected="true">사진 리사이징</button>
+      <button type="button" class="tab" data-tab="pdf-merge" role="tab" aria-selected="false">PDF 병합</button>
+      <button type="button" class="tab" data-tab="pdf-split" role="tab" aria-selected="false">PDF 분할</button>
+      <button type="button" class="tab" data-tab="pdf-compress" role="tab" aria-selected="false">PDF 압축</button>
+    </nav>
+
+    <!-- 1. 사진 리사이징 -->
+    <section id="panel-image-resize" class="card tab-panel active">
+      <h2>사진 해상도 · 용량 맞춤 리사이징</h2>
+      <div class="form-grid">
+        <label>
+          <span>대상 이미지 선택</span>
+          <select id="img-file-select"></select>
+        </label>
+        <label>
+          <span>규격 프리셋</span>
+          <select id="preset-select">
+            <option value="">직접 입력 (커스텀)</option>
+          </select>
+        </label>
+        <label>
+          <span>가로 (px)</span>
+          <input id="img-width" type="number" min="16" max="10000" value="1000">
+        </label>
+        <label>
+          <span>세로 (px)</span>
+          <input id="img-height" type="number" min="16" max="10000" value="1000">
+        </label>
+        <label>
+          <span>목표 최대 용량 (KB, 선택)</span>
+          <input id="img-max-kb" type="number" min="10" max="20480" placeholder="예: 500">
+        </label>
+        <label>
+          <span>맞춤 방식</span>
+          <select id="img-fit-mode">
+            <option value="contain">비율 유지 축소 (contain)</option>
+            <option value="cover">규격 중앙 크롭 (cover · 증명사진)</option>
+            <option value="exact">지정 픽셀 강제 맞춤 (exact)</option>
+          </select>
+        </label>
+        <label>
+          <span>출력 포맷</span>
+          <select id="img-format">
+            <option value="jpeg">JPG (용량 최적화 · HEIC 권장)</option>
+            <option value="png">PNG (투명 배경 유지)</option>
+          </select>
+        </label>
+      </div>
+      <p id="preset-desc" class="muted"></p>
+      <div class="actions">
+        <button id="btn-resize-image" type="button" class="btn btn-primary">리사이징 실행</button>
+      </div>
+    </section>
+
+    <!-- 2. PDF 병합 -->
+    <section id="panel-pdf-merge" class="card tab-panel">
+      <h2>PDF 병합 (순서 조정)</h2>
+      <p class="muted">세션에 업로드된 PDF 파일 2개 이상을 원하는 순서대로 합칩니다.</p>
+      <ul id="merge-order-list" class="order-list"></ul>
+      <div class="actions">
+        <button id="btn-merge-pdf" type="button" class="btn btn-primary">선택 순서대로 병합</button>
+      </div>
+    </section>
+
+    <!-- 3. PDF 분할 -->
+    <section id="panel-pdf-split" class="card tab-panel">
+      <h2>PDF 분할</h2>
+      <div class="form-grid">
+        <label>
+          <span>대상 PDF 선택</span>
+          <select id="split-file-select"></select>
+        </label>
+        <label>
+          <span>분할 방식</span>
+          <select id="split-mode">
+            <option value="ranges">페이지 범위 지정 (예: 1-3, 5, 7-9)</option>
+            <option value="every_page">1페이지씩 모두 분할 (ZIP)</option>
+            <option value="every_n">N페이지 단위로 분할 (ZIP)</option>
+          </select>
+        </label>
+        <label id="split-ranges-wrap">
+          <span>페이지 범위</span>
+          <input id="split-ranges" type="text" placeholder="예: 1-3, 5">
+        </label>
+        <label id="split-every-n-wrap" class="hidden">
+          <span>분할 단위 (페이지 수)</span>
+          <input id="split-every-n" type="number" min="1" max="100" value="2">
+        </label>
+      </div>
+      <div class="actions">
+        <button id="btn-split-pdf" type="button" class="btn btn-primary">PDF 분할 실행</button>
+      </div>
+    </section>
+
+    <!-- 4. PDF 압축 -->
+    <section id="panel-pdf-compress" class="card tab-panel">
+      <h2>PDF 용량 압축</h2>
+      <div class="form-grid">
+        <label>
+          <span>대상 PDF 선택</span>
+          <select id="compress-file-select"></select>
+        </label>
+        <label>
+          <span>압축 강도</span>
+          <select id="compress-level">
+            <option value="balanced">균형 압축 (권장 · 150 DPI)</option>
+            <option value="strong">강력 압축 (웹/제출용 · 72 DPI)</option>
+            <option value="high">고품질 압축 (인쇄용 · 300 DPI)</option>
+          </select>
+        </label>
+      </div>
+      <div class="actions">
+        <button id="btn-compress-pdf" type="button" class="btn btn-primary">PDF 압축 실행</button>
+      </div>
+    </section>
+
+    <!-- 결과 패널 -->
+    <section id="result-card" class="card result-card hidden">
+      <div class="section-head">
+        <h2>변환 결과</h2>
+        <a id="result-download" class="btn btn-primary" download>결과 파일 다운로드</a>
+      </div>
+      <div id="result-meta" class="result-meta"></div>
+      <div id="result-preview-wrap" class="preview-wrap hidden">
+        <img id="result-preview" alt="변환된 이미지 미리보기">
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

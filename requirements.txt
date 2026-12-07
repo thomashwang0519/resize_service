@@ -1,0 +1,9 @@
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+python-multipart==0.0.34
+Jinja2==3.1.6
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+pillow==13.0.0
+pillow_heif==1.9.0
+pypdf==7.3.0

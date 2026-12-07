@@ -1,0 +1,76 @@
+# Nginx 리버스 프록시 설정 예시 (/etc/nginx/sites-available/resize_service.conf)
+
+limit_req_zone  $binary_remote_addr zone=resize_api:10m rate=15r/m;
+limit_req_zone  $binary_remote_addr zone=resize_cleanup:10m rate=60r/m;
+limit_conn_zone $binary_remote_addr zone=resize_conn:10m;
+
+server {
+    listen 80;
+    server_name resize.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name resize.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/resize.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/resize.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+
+    # Zero-Log: 액세스 로그에 민감 파라미터/원문 IP 최소 노출 (필요 시 access_log off)
+    access_log off;
+    error_log  /var/log/nginx/resize_service_error.log warn;
+
+    # 단일 파일 20MB + multipart 오버헤드 여유
+    client_max_body_size 25m;
+    client_body_timeout  30s;
+    proxy_read_timeout   60s;
+    proxy_send_timeout   60s;
+
+    # HSTS는 TLS 종단(Nginx)에서 설정하고, 나머지 보안 헤더(CSP/X-Frame-Options 등)는 FastAPI에서 일괄 부여
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    # 관리자 프리셋 API는 특정 IP/내부망만 허용 권장
+    location /api/admin/ {
+        allow 127.0.0.1;
+        # allow <YOUR_ADMIN_IP>/32;
+        deny all;
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 페이지 이탈 정리(sendBeacon): 본문 4KB 제한 + 전용 여유 Rate Limit
+    location = /api/sessions/cleanup {
+        client_max_body_size 4k;
+        limit_req zone=resize_cleanup burst=20 nodelay;
+        limit_req_status 429;
+
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # 일반 API 1차 Rate Limit + 동시 연결 제한
+    location /api/ {
+        limit_req  zone=resize_api burst=10 nodelay;
+        limit_conn resize_conn 10;
+        limit_req_status 429;
+
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

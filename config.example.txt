@@ -1,0 +1,7 @@
+#dbms
+host = your-db-host.example.com
+port = 5432
+user = resize_app
+password = CHANGE_ME_STRONG_PASSWORD
+db = your_db_name
+sslmode = verify-full

@@ -1,0 +1,30 @@
+services:
+  resize_service:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: resize_service
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    ports:
+      # Nginx 리버스 프록시 뒤에서만 노출 (루프백 바인딩)
+      - "127.0.0.1:8000:8000"
+    # 컨테이너 하드닝: 비루트 + 읽기 전용 루트 + 권한 제거 + RAM(tmpfs) 전용 임시 영역
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp/workspace:rw,noexec,nosuid,nodev,size=256m,uid=10001,gid=10001
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+    mem_limit: 1536m
+    cpus: "2.0"
+    pids_limit: 128
