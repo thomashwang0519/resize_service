@@ -612,4 +612,64 @@ def test_security_amplification_scrub_quotas_and_body_limits(tmp_path: Path) -> 
     assert overflow_id.status_code == 422
 
 
+def test_favicon_footer_pdf_previews_and_extract_selected(tmp_path: Path) -> None:
+    client, _, ws = _build_client(tmp_path)
+
+    # 1) 상단 브랜드 바·파비콘·하단 GitHub 링크 노출 확인
+    index = client.get("/")
+    assert index.status_code == 200
+    assert '/static/favicon.svg' in index.text
+    assert 'https://github.com/thomashwang0519' in index.text
+    assert 'DocuFrame' in index.text
+
+    fav_svg = client.get("/static/favicon.svg")
+    assert fav_svg.status_code == 200
+    assert "<svg" in fav_svg.text
+
+    fav_ico = client.get("/favicon.ico")
+    assert fav_ico.status_code == 200
+    assert "<svg" in fav_ico.text
+
+    # 2) 4페이지 PDF 업로드 후 페이지별 미리보기 조회 & 타 세션 IDOR 차단
+    pdf_4p = _make_pdf(pages=4, author="PreviewAuthor")
+    up_a = client.post("/api/sessions/upload", files=[("files", ("doc.pdf", pdf_4p, "application/pdf"))])
+    assert up_a.status_code == 200
+    token_a = up_a.json()["session_token"]
+    fid_a = up_a.json()["files"][0]["file_id"]
+
+    prev = client.get(f"/api/pdfs/{fid_a}/previews?start=1&end=10", headers={"X-Session-Token": token_a})
+    assert prev.status_code == 200
+    prev_body = prev.json()
+    assert prev_body["total_pages"] == 4
+    assert len(prev_body["pages"]) == 4
+    assert prev_body["pages"][0]["page"] == 1
+    assert prev_body["pages"][0]["image"].startswith("data:image/jpeg;base64,")
+
+    # 타 세션 토큰으로 미리보기 조회 시 404 차단
+    up_b = client.post("/api/sessions/upload", files=[("files", ("other.pdf", pdf_4p, "application/pdf"))])
+    token_b = up_b.json()["session_token"]
+    idor_prev = client.get(f"/api/pdfs/{fid_a}/previews?start=1&end=4", headers={"X-Session-Token": token_b})
+    assert idor_prev.status_code == 404
+
+    # 3) 선택한 불연속 페이지(1, 3, 4)만 단일 PDF로 합쳐서 추출 (mode='extract') + 메타데이터 제거 확인
+    extracted = client.post(
+        "/api/pdfs/split",
+        headers={"X-Session-Token": token_a},
+        json={"file_id": fid_a, "mode": "extract", "ranges": "1, 3-4"},
+    )
+    assert extracted.status_code == 200
+    assert extracted.headers["content-type"] == "application/pdf"
+    assert 'filename="selected_pages.pdf"' in extracted.headers["content-disposition"]
+    ext_reader = PdfReader(io.BytesIO(extracted.content))
+    assert len(ext_reader.pages) == 3
+    assert ext_reader.metadata is None
+
+    # 4) 파일 개별 삭제 시 캐시된 썸네일 파일(thumb_<fid>_*.jpg)도 함께 정리되는지 확인
+    assert list(ws.rglob(f"thumb_{fid_a}_*.jpg"))
+    del_res = client.delete(f"/api/sessions/files/{fid_a}", headers={"X-Session-Token": token_a})
+    assert del_res.status_code == 200
+    assert list(ws.rglob(f"thumb_{fid_a}_*.jpg")) == []
+
+
+
 

@@ -4,12 +4,12 @@ import asyncio
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.routers.sessions import require_active_session
 from app.security import FileValidationError
-from app.services.pdf_service import compress_pdf, merge_pdfs, split_pdf
+from app.services.pdf_service import compress_pdf, merge_pdfs, render_pdf_previews, split_pdf
 
 router = APIRouter(prefix="/api/pdfs", tags=["pdfs"])
 
@@ -20,7 +20,7 @@ class PdfMergeRequest(BaseModel):
 
 class PdfSplitRequest(BaseModel):
     file_id: str = Field(..., min_length=32, max_length=32)
-    mode: Literal["ranges", "every_page", "every_n"] = "ranges"
+    mode: Literal["extract", "ranges", "every_page", "every_n"] = "ranges"
     ranges: str | None = Field(default=None, max_length=200)
     every_n: int | None = Field(default=None, ge=1, le=100)
 
@@ -157,6 +157,53 @@ async def split_session_pdf(
         media_type=media_type,
         headers=_download_headers(filename, input_bytes, len(data), elapsed_ms),
     )
+
+
+@router.get("/{file_id}/previews")
+async def preview_session_pdf_pages(
+    file_id: str,
+    request: Request,
+    start: int = Query(default=1, ge=1, le=1000),
+    end: int = Query(default=24, ge=1, le=1000),
+    x_session_token: str | None = Header(default=None),
+):
+    settings = request.app.state.settings
+    storage = request.app.state.storage
+    token_hash, session = await require_active_session(request, x_session_token)
+
+    found = await asyncio.to_thread(storage.get_file, token_hash, file_id)
+    if not found:
+        raise HTTPException(status_code=404, detail="미리보기할 PDF 파일을 찾을 수 없습니다.")
+    path, meta = found
+    if meta["kind"] != "pdf":
+        raise HTTPException(status_code=400, detail="PDF 파일만 미리보기를 지원합니다.")
+
+    try:
+        async with request.app.state.heavy_semaphore:
+            payload = await asyncio.to_thread(
+                render_pdf_previews,
+                path,
+                file_id=file_id,
+                start_page=start,
+                end_page=end,
+                max_batch=24,
+                timeout_seconds=min(30, settings.gs_timeout_seconds),
+            )
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail=str(exc)) from exc
+    except FileValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="PDF 미리보기 생성 중 오류가 발생했습니다.") from exc
+
+    await asyncio.to_thread(
+        request.app.state.repo.update_session_usage,
+        token_hash,
+        int(session["file_count"]),
+        int(session["total_bytes"]),
+        settings.session_ttl_minutes,
+    )
+    return payload
 
 
 @router.post("/compress")

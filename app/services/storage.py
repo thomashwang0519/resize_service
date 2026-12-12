@@ -165,6 +165,9 @@ class WorkspaceStorage:
         path = (sdir / record["stored_name"]).resolve()
         if path.is_relative_to(sdir) and path.exists():
             path.unlink(missing_ok=True)
+        for thumb in sdir.glob(f"thumb_{file_id}_*.jpg"):
+            if thumb.resolve().is_relative_to(sdir):
+                thumb.unlink(missing_ok=True)
         self._write_meta(sdir, meta)
         remaining_count = len(meta)
         remaining_bytes = sum(int(item["size_bytes"]) for item in meta.values())

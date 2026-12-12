@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <rect width="32" height="32" rx="7.5" fill="#161615"/>
+  <!-- Crop corners (Photo Resize) -->
+  <path d="M6.5 11V7.5C6.5 6.94772 6.94772 6.5 7.5 6.5H11" stroke="#F6F5F2" stroke-width="2" stroke-linecap="round"/>
+  <path d="M25.5 21V24.5C25.5 25.0523 25.0523 25.5 24.5 25.5H21" stroke="#F6F5F2" stroke-width="2" stroke-linecap="round"/>
+  <!-- Document sheet (PDF Studio) -->
+  <path d="M11 8.5H18.2L22.5 12.8V22.5C22.5 23.0523 22.0523 23.5 21.5 23.5H11C10.4477 23.5 10 23.0523 10 22.5V9.5C10 8.94772 10.4477 8.5 11 8.5Z" stroke="#F6F5F2" stroke-width="1.8" stroke-linejoin="round"/>
+  <path d="M18 8.7V13H22.3" stroke="#F6F5F2" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Precision registration accent -->
+  <circle cx="14" cy="18.5" r="1.75" fill="#E05A2B"/>
+</svg>
