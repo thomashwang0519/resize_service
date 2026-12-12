@@ -629,6 +629,9 @@ def test_favicon_footer_pdf_previews_and_extract_selected(tmp_path: Path) -> Non
     fav_ico = client.get("/favicon.ico")
     assert fav_ico.status_code == 200
     assert "<svg" in fav_ico.text
+    assert client.head("/favicon.ico").status_code == 200
+    assert "/static/styles.css?v=" in index.text
+    assert "/static/app.js?v=" in index.text
 
     # 2) 4페이지 PDF 업로드 후 페이지별 미리보기 조회 & 타 세션 IDOR 차단
     pdf_4p = _make_pdf(pages=4, author="PreviewAuthor")
