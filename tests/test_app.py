@@ -674,5 +674,57 @@ def test_favicon_footer_pdf_previews_and_extract_selected(tmp_path: Path) -> Non
     assert list(ws.rglob(f"thumb_{fid_a}_*.jpg")) == []
 
 
+def test_pdf_scrub_chained_js_and_file_attachments(tmp_path: Path) -> None:
+    from pypdf.generic import ArrayObject, DecodedStreamObject, DictionaryObject, NameObject, TextStringObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(200, 200)
+    # 겉은 URI 링크, /Next 체인 안에 JavaScript를 숨긴 주석
+    chained_link = DictionaryObject({
+        NameObject("/Type"): NameObject("/Annot"),
+        NameObject("/Subtype"): NameObject("/Link"),
+        NameObject("/Rect"): ArrayObject([]),
+        NameObject("/A"): DictionaryObject({
+            NameObject("/S"): NameObject("/URI"),
+            NameObject("/URI"): TextStringObject("https://example.com"),
+            NameObject("/Next"): ArrayObject([DictionaryObject({
+                NameObject("/S"): NameObject("/JavaScript"),
+                NameObject("/JS"): TextStringObject("app.alert('chained')"),
+            })]),
+        }),
+    })
+    # 페이지 첨부파일 주석에 숨긴 데이터
+    payload = DecodedStreamObject()
+    payload.set_data(b"HIDDEN_ATTACHMENT_PII_4455")
+    attachment = DictionaryObject({
+        NameObject("/Type"): NameObject("/Annot"),
+        NameObject("/Subtype"): NameObject("/FileAttachment"),
+        NameObject("/Rect"): ArrayObject([]),
+        NameObject("/FS"): DictionaryObject({
+            NameObject("/Type"): NameObject("/Filespec"),
+            NameObject("/F"): TextStringObject("secret.txt"),
+            NameObject("/EF"): DictionaryObject({NameObject("/F"): writer._add_object(payload)}),
+        }),
+    })
+    page[NameObject("/Annots")] = ArrayObject([writer._add_object(chained_link), writer._add_object(attachment)])
+    buf = io.BytesIO()
+    writer.write(buf)
+
+    client, _, _ = _build_client(tmp_path)
+    up = client.post("/api/sessions/upload", files=[("files", ("dirty.pdf", buf.getvalue(), "application/pdf"))])
+    assert up.status_code == 200
+    res = client.post(
+        "/api/pdfs/split",
+        headers={"X-Session-Token": up.json()["session_token"]},
+        json={"file_id": up.json()["files"][0]["file_id"], "mode": "extract", "ranges": "1"},
+    )
+    assert res.status_code == 200
+    assert b"/JavaScript" not in res.content
+    assert b"HIDDEN_ATTACHMENT_PII_4455" not in res.content
+    annots = [a.get_object() for a in PdfReader(io.BytesIO(res.content)).pages[0].get("/Annots", [])]
+    assert all(a.get("/Subtype") != "/FileAttachment" for a in annots)
+    assert all("/A" not in a for a in annots)
+
+
 
 

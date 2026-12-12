@@ -82,6 +82,29 @@ def _resolve_dict(obj: Any) -> DictionaryObject | None:
     return resolved if isinstance(resolved, DictionaryObject) else None
 
 
+def _has_dangerous_action(action_obj: Any, visited: set[int] | None = None, depth: int = 0) -> bool:
+    """/Next로 연결된 후속 동작 체인까지 따라가며 실행형 액션(JS/Launch 등) 존재 여부를 확인합니다."""
+    if action_obj is None:
+        return False
+    if depth > 32:
+        return True  # 비정상적으로 깊은 체인은 위험으로 간주
+    visited = visited if visited is not None else set()
+    try:
+        resolved = action_obj.get_object() if hasattr(action_obj, "get_object") else action_obj
+    except Exception:
+        return True
+    if id(resolved) in visited:
+        return False
+    visited.add(id(resolved))
+    if isinstance(resolved, ArrayObject):
+        return any(_has_dangerous_action(item, visited, depth + 1) for item in resolved)
+    if not isinstance(resolved, DictionaryObject):
+        return False
+    if str(resolved.get(NameObject("/S"), "")) in _DANGEROUS_ACTIONS:
+        return True
+    return _has_dangerous_action(resolved.get(NameObject("/Next")), visited, depth + 1)
+
+
 def _scrub_xobjects(resources_obj: Any, visited: set[int], depth: int = 0) -> None:
     if depth > 10:
         return
@@ -135,15 +158,20 @@ def _scrub_pdf_metadata(writer: PdfWriter, *, gc_unreferenced: bool = True) -> N
         except Exception:
             resolved_annots = None
         if isinstance(resolved_annots, ArrayObject):
+            kept = []
             for annot_ref in resolved_annots:
                 annot = _resolve_dict(annot_ref)
                 if annot is None:
                     continue
+                # 페이지 첨부파일은 숨은 개인정보/악성 페이로드 통로이므로 주석째 제거
+                if str(annot.get(NameObject("/Subtype"), "")) == "/FileAttachment":
+                    continue
                 if NameObject("/AA") in annot:
                     del annot[NameObject("/AA")]
-                action = _resolve_dict(annot.get(NameObject("/A")))
-                if action is not None and str(action.get(NameObject("/S"), "")) in _DANGEROUS_ACTIONS:
+                if _has_dangerous_action(annot.get(NameObject("/A"))):
                     del annot[NameObject("/A")]
+                kept.append(annot_ref)
+            resolved_annots[:] = kept
 
         if NameObject("/Resources") in page:
             _scrub_xobjects(page[NameObject("/Resources")], visited)
